@@ -24,8 +24,7 @@ RESULT = {
 
 @pytest.fixture
 def client():
-    for cache in [quote._quotes, *quote._history.values()]:
-        cache.clear()
+    quote._quotes.clear()
     app = FastAPI()
     app.include_router(quote.router, prefix="/api/quote")
     return TestClient(app)
@@ -61,14 +60,3 @@ def test_batch_skips_failures_and_dedupes(client):
 def test_batch_limit(client):
     syms = ",".join(f"S{i}" for i in range(31))
     assert client.get(f"/api/quote/batch/{syms}").status_code == 400
-
-
-def test_history_ranges(client):
-    with patch.object(quote, "fetch_chart", new=AsyncMock(return_value=RESULT)) as m:
-        r = client.get("/api/quote/AAPL/history?range=1y")
-    assert r.status_code == 200 and r.json()["range"] == "1Y"
-    m.assert_awaited_once_with("AAPL", "1d", "1y", False)
-
-
-def test_history_bad_range(client):
-    assert client.get("/api/quote/AAPL/history?range=10Y").status_code == 400

@@ -1,7 +1,6 @@
 """
 services/quote_parser.py
-Pure functions that turn a Yahoo v8 chart result into SignalBoard's quote and
-history shapes. No network, no clock reads (callers pass `now`), so every rule
+Pure functions that turn a Yahoo v8 chart result into SignalBoard's quote shape. No network, no clock reads (callers pass `now`), so every rule
 here is unit-tested in tests/test_quote_parser.py.
 
 Why intraday bars: the chart API's `meta` has no open, market state,
@@ -149,21 +148,3 @@ def parse_quote(symbol: str, result: dict, now: datetime) -> dict:
         "spark":         [_r(c) for c in downsample([b["c"] for b in reg])],
         "source":        "yahoo_finance",
     }
-
-
-# ── history ──────────────────────────────────────────────────────────────────
-def parse_history(result: dict, range_key: str) -> dict:
-    meta = result.get("meta") or {}
-    bar_list = bars(result)
-    out = {
-        "symbol":     (meta.get("symbol") or "").upper(),
-        "range":      range_key,
-        "interval":   meta.get("dataGranularity"),
-        # close just before the range starts: the baseline for the range's change
-        "baseline":   _r(meta.get("chartPreviousClose") or meta.get("previousClose")),
-        "points":     [{"t": b["t"], "c": _r(b["c"])} for b in bar_list],
-    }
-    if range_key == "1D":
-        window = regular_window(result, bar_list)
-        out["regular"] = {"start": window[0], "end": window[1]} if window else None
-    return out

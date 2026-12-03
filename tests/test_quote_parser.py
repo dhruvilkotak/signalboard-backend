@@ -1,5 +1,5 @@
 """
-tests/test_quote_parser.py — quote/history parsing, no network.
+tests/test_quote_parser.py — quote parsing, no network.
 Run: pytest tests/test_quote_parser.py
 """
 import os
@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from services.quote_parser import (  # noqa: E402
-    downsample, market_state, parse_history, parse_quote,
+    downsample, market_state, parse_quote,
 )
 
 ET = ZoneInfo("America/New_York")
@@ -137,22 +137,6 @@ def test_quote_nyse_exchange():
 def test_quote_survives_empty_result():
     q = parse_quote("XYZ", {"meta": {"regularMarketPrice": 5}}, et(10, 0))
     assert q["price"] == 5 and q["open"] is None and q["spark"] == []
-
-
-# ── history ───────────────────────────────────────────────────────────────────
-def test_history_1d():
-    h = parse_history(chart(DAY), "1D")
-    assert h["range"] == "1D" and h["interval"] == "5m"
-    assert h["baseline"] == 190.0
-    assert len(h["points"]) == 6  # null bar dropped
-    assert h["points"][0] == {"t": ts(8, 0), "c": 192.0}
-    assert h["regular"] == {"start": ts(9, 30), "end": ts(16, 0)}
-
-
-def test_history_uses_range_baseline():
-    h = parse_history(chart(DAY, chartPreviousClose=150.0, dataGranularity="1d"), "1Y")
-    assert h["baseline"] == 150.0
-    assert "regular" not in h
 
 
 def test_downsample():
