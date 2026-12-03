@@ -4,6 +4,7 @@ Live quotes from Yahoo Finance (server-to-server, no key).
 Fetching: services/yahoo_chart.py · Parsing: services/quote_parser.py
 """
 import asyncio
+import logging
 from datetime import datetime, timezone
 
 from cachetools import TTLCache
@@ -12,6 +13,7 @@ from fastapi import APIRouter, HTTPException
 from services.quote_parser import parse_quote
 from services.yahoo_chart import fetch_chart
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 MAX_BATCH = 30
@@ -25,7 +27,11 @@ async def _quote(sym: str) -> dict | None:
     result = await fetch_chart(sym, "5m", "1d", prepost=True)
     if not result:
         return None
-    data = parse_quote(sym, result, datetime.now(timezone.utc))
+    try:
+        data = parse_quote(sym, result, datetime.now(timezone.utc))
+    except Exception as e:  # one odd symbol must never fail the whole batch
+        logger.error(f"Quote parse failed for {sym}: {e}")
+        return None
     _quotes[sym] = data
     return data
 

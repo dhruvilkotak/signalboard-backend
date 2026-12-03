@@ -121,7 +121,7 @@ def test_quote_pre_market_price():
     q = parse_quote("AAPL", chart(pre_only), et(9, 26))
     assert q["market_state"] == "PRE"
     assert q["ext_price"] == 193.0
-    assert q["open"] is None  # regular session not started
+    assert q["open"] == 200.0  # regular session not started: falls back to price
 
 
 def test_quote_spark_is_regular_hours_only():
@@ -136,7 +136,12 @@ def test_quote_nyse_exchange():
 
 def test_quote_survives_empty_result():
     q = parse_quote("XYZ", {"meta": {"regularMarketPrice": 5}}, et(10, 0))
-    assert q["price"] == 5 and q["open"] is None and q["spark"] == []
+    assert q["price"] == 5 and q["open"] == 5 and q["high"] == 5 and q["spark"] == []
+
+
+def test_quote_survives_odd_trading_periods():
+    q = parse_quote("FUND", chart(DAY, tradingPeriods={"regular": [[]]}), et(10, 0))
+    assert q["open"] == 194.0  # fell back to the ET clock window
 
 
 def test_downsample():

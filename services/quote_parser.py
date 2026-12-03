@@ -50,8 +50,8 @@ def regular_window(result: dict, bar_list: list[dict]) -> tuple[int, int] | None
     periods = (result.get("meta") or {}).get("tradingPeriods")
     if isinstance(periods, dict) and periods.get("regular"):
         last = periods["regular"][-1]
-        p = last[0] if isinstance(last, list) else last
-        if p.get("start") and p.get("end"):
+        p = (last[0] if last else {}) if isinstance(last, list) else last
+        if isinstance(p, dict) and p.get("start") and p.get("end"):
             return p["start"], p["end"]
     if not bar_list:
         return None
@@ -132,9 +132,11 @@ def parse_quote(symbol: str, result: dict, now: datetime) -> dict:
         "tv_exchange":   _TV_EXCHANGE.get(exch),
         "type":          meta.get("instrumentType"),
         "price":         _r(price),
-        "open":          _r(reg[0]["o"]) if reg else None,
-        "high":          _r(meta.get("regularMarketDayHigh")),
-        "low":           _r(meta.get("regularMarketDayLow")),
+        # Before the open there's no open/high/low yet; fall back to the price
+        # like the old endpoint did, so today's UI never shows "$undefined".
+        "open":          _r(reg[0]["o"] if reg else price),
+        "high":          _r(meta.get("regularMarketDayHigh") or price),
+        "low":           _r(meta.get("regularMarketDayLow") or price),
         "volume":        meta.get("regularMarketVolume", 0),
         "prev_close":    _r(prev_close),
         "change_pct":    round(change_pct, 2),

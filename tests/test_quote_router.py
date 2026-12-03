@@ -60,3 +60,11 @@ def test_batch_skips_failures_and_dedupes(client):
 def test_batch_limit(client):
     syms = ",".join(f"S{i}" for i in range(31))
     assert client.get(f"/api/quote/batch/{syms}").status_code == 400
+
+
+def test_batch_survives_a_parse_error(client):
+    async def fake(sym, *a, **k):
+        return RESULT if sym != "ODD" else {"meta": {"regularMarketPrice": "oops"}}
+    with patch.object(quote, "fetch_chart", new=AsyncMock(side_effect=fake)):
+        r = client.get("/api/quote/batch/AAPL,ODD")
+    assert r.status_code == 200 and set(r.json()) == {"AAPL"}
