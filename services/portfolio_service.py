@@ -218,18 +218,7 @@ class PortfolioService:
         def _f():
             return [self._ser(d.to_dict() or {})
                     for d in self._user(uid).collection("manual_positions").stream()]
-        positions = await self._run(_f)
-        if prices:
-            for pos in positions:
-                p = prices.get(pos["symbol"])
-                if p and p > 0:
-                    cv   = self._r2(pos["shares"] * p)
-                    abp  = pos.get("avg_buy_price", pos.get("buy_price", 0))
-                    pnl  = self._r2(cv - pos["shares"] * abp)
-                    ppct = self._r2((pnl / (pos["shares"] * abp)) * 100) if abp else 0
-                    pos.update({"current_price": p, "current_value": cv,
-                                "unrealized_pnl": pnl, "unrealized_pnl_pct": ppct})
-        return positions
+        return self._with_live_prices(await self._run(_f), prices)
 
     async def get_manual_position(self, uid: str, symbol: str) -> Optional[dict]:
         doc = await self._run(lambda: self._manual_pos_ref(uid, symbol).get())
@@ -561,30 +550,22 @@ class PortfolioService:
     async def get_strategy_positions(self, uid: str, sk: str,
                                      prices: dict = None) -> list[dict]:
         def _f():
-            # Single where clause — no composite index needed
-            docs = self._user(uid).collection("strategy_positions").stream()
-            return [self._ser(d.to_dict() or {})
-                    for d in docs
-                    if (d.to_dict() or {}).get("strategy_key") == sk]
-        positions = await self._run(_f)
-        if prices:
-            for pos in positions:
-                p = prices.get(pos["symbol"])
-                if p and p > 0:
-                    cv   = self._r2(pos["shares"] * p)
-                    abp  = pos.get("avg_buy_price", pos.get("buy_price", 0))
-                    pnl  = self._r2(cv - pos["shares"] * abp)
-                    ppct = self._r2((pnl / (pos["shares"] * abp)) * 100) if abp else 0
-                    pos.update({"current_price": p, "current_value": cv,
-                                "unrealized_pnl": pnl, "unrealized_pnl_pct": ppct})
-        return positions
+            # Filter in Firestore (single-field equality: automatic index, no
+            # composite index needed) so we only pay for this strategy's docs.
+            docs = (self._user(uid).collection("strategy_positions")
+                    .where("strategy_key", "==", sk).stream())
+            return [self._ser(d.to_dict() or {}) for d in docs]
+        return self._with_live_prices(await self._run(_f), prices)
 
     async def get_all_strategy_positions(self, uid: str,
                                          prices: dict = None) -> list[dict]:
         def _f():
             return [self._ser(d.to_dict() or {}) for d in
                     self._user(uid).collection("strategy_positions").stream()]
-        positions = await self._run(_f)
+        return self._with_live_prices(await self._run(_f), prices)
+
+    def _with_live_prices(self, positions: list[dict], prices: dict = None) -> list[dict]:
+        """Update value and P&L of positions in place from live prices."""
         if prices:
             for pos in positions:
                 p = prices.get(pos["symbol"])
@@ -900,13 +881,19 @@ class PortfolioService:
         manual_pos   = await self.get_manual_positions(uid, prices)
         all_strats   = await self.get_all_strategies(uid)
 
-        # Enrich strategies with positions
+        # Strategy positions: one read of the collection for all strategies
+        # (was one full read per allocated strategy), grouped by strategy.
+        by_strategy: dict[str, list] = {}
+        if all_strats:
+            for pos in await self.get_all_strategy_positions(uid, prices):
+                by_strategy.setdefault(pos.get("strategy_key"), []).append(pos)
+
         strategies_out = {}
         for key, cfg in STRATEGIES.items():
             alloc     = all_strats.get(key)
             positions = []
             if alloc:
-                positions = await self.get_strategy_positions(uid, key, prices)
+                positions = by_strategy.get(key, [])
                 invested  = self._r2(sum(p.get("current_value", 0) for p in positions))
                 cash_in   = alloc.get("cash_in_strategy", 0)
                 total_val = self._r2(invested + cash_in)
