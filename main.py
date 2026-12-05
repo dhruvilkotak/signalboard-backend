@@ -34,6 +34,7 @@ from services.feature_flags import FeatureFlagService
 from services.access_service import AccessService
 from services.ticker_service import TickerService
 from services.portfolio_service import PortfolioService
+from services.portfolio_history_service import PortfolioHistoryService
 from services.auto_trader_service import AutoTraderService
 from services.ondemand_signal_service import OnDemandSignalService
 from services.signal_engine import SignalEngine
@@ -60,6 +61,7 @@ signal_svc   = SignalService(price_svc, news_svc, tech_svc, market_svc)
 ticker_svc   = TickerService()
 ondemand_svc = OnDemandSignalService(price_svc, news_svc)
 portfolio_svc    = PortfolioService()
+history_svc      = PortfolioHistoryService()
 auto_trader_svc  = AutoTraderService(portfolio_svc, price_svc, signal_svc)
 flag_svc         = FeatureFlagService()
 access_svc       = AccessService(flag_svc)
@@ -268,6 +270,9 @@ async def news_refresh_job():
 async def access_expiry_job():
     await _run_job("access_expiry", expiry_svc.run())
 
+async def portfolio_snapshot_job():
+    await _run_job("portfolio_snapshot", history_svc.snapshot_all(), slow_threshold_ms=120_000)
+
 async def price_refresh_job():
     await _run_job("price_refresh", price_svc.update_cache(), slow_threshold_ms=10_000)
 
@@ -287,6 +292,7 @@ async def lifespan(app: FastAPI):
         flag_svc.set_db(db)
         access_svc.set_db(db)
         portfolio_svc.set_db(db)
+        history_svc.set_db(db)
         auto_trader_svc.set_db(db)
         usage_svc.set_db(db)
         coupon_svc.set_db(db)
@@ -315,6 +321,10 @@ async def lifespan(app: FastAPI):
     # Trial/coupon/subscription expiry → pause + sell Auto-Trader holdings, once per
     # trading day. Failures retry next day; after 2 retries: job_failures doc + alert.
     # Manual run: scripts/run_access_expiry.py (docs/runbooks/autotrader-liquidation.md)
+    # Daily account-value point for the portfolio chart (after the 4 PM close)
+    scheduler.add_job(portfolio_snapshot_job,
+        CronTrigger(day_of_week="mon-fri", hour=16, minute=10, timezone="America/New_York"),
+        id="portfolio_snapshot", misfire_grace_time=3600, coalesce=True)
     scheduler.add_job(access_expiry_job,
         CronTrigger(day_of_week="mon-fri", hour=9, minute=45, timezone="America/New_York"),
         id="access_expiry", misfire_grace_time=3600, coalesce=True)
@@ -348,6 +358,7 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.CORS_ORIGINS, allow_me
 from routers import prices, news, signals, alerts, chat, quote, watchlist, search, admin, portfolio
 from routers import metrics as metrics_router
 from routers import ondemand
+from routers import portfolio_history
 from routers import config as config_router
 from routers import access as access_router
 from routers import coupons as coupons_router
@@ -365,6 +376,7 @@ news.news_svc         = news_svc
 search.price_svc      = price_svc
 ondemand.ondemand_svc = ondemand_svc
 portfolio.portfolio_svc   = portfolio_svc
+portfolio_history.history_svc = history_svc
 portfolio.auto_trader_svc = auto_trader_svc
 portfolio.price_svc       = price_svc
 config_router.flag_svc    = flag_svc
@@ -392,6 +404,7 @@ app.include_router(watchlist.router, prefix="/api/watchlist", tags=["watchlist"]
 app.include_router(search.router,    prefix="/api/search",    tags=["search"])
 app.include_router(admin.router,     prefix="/api/admin",     tags=["admin"])
 app.include_router(ondemand.router,  prefix="/api/ondemand",  tags=["ondemand"],  dependencies=[Depends(terms_deps.require_terms_accepted)])
+app.include_router(portfolio_history.router, prefix="/api/portfolio", tags=["portfolio"])
 app.include_router(portfolio.router, prefix="/api/portfolio", tags=["portfolio"])
 app.include_router(metrics_router.router, prefix="/api/metrics", tags=["metrics"])
 app.include_router(config_router.router, tags=["config"])
